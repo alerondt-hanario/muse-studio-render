@@ -1,0 +1,49 @@
+name: muse-film-stitch
+
+on:
+  repository_dispatch:
+    types: [muse-film-stitch]
+  workflow_dispatch:
+    inputs:
+      spec_json:
+        description: "spec"
+        required: true
+
+concurrency:
+  group: stitch-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: deps
+        run: |
+          sudo apt-get update -qq >/dev/null
+          sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-dejavu-core fontconfig >/dev/null
+          fc-cache -f >/dev/null
+
+      - name: init
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: bash scripts/drive.sh setup
+
+      - name: render
+        env:
+          CLIENT_PAYLOAD: ${{ toJson(github.event.client_payload) }}
+          INPUT_SPEC: ${{ github.event.inputs.spec_json || '' }}
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+          MUSE_EXP_CALLBACK_SECRET: ${{ secrets.MUSE_EXP_CALLBACK_SECRET }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p work_stitch
+          if [[ -n "$INPUT_SPEC" ]]; then
+            printf '%s' "$INPUT_SPEC" > work_stitch/spec.json
+          else
+            printf '%s' "$CLIENT_PAYLOAD" > work_stitch/spec.json
+          fi
+          python3 scripts/muse_film_stitch.py --spec work_stitch/spec.json --work-dir work_stitch
+          rm -rf work_stitch
